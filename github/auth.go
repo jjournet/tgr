@@ -1,6 +1,7 @@
 package github
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -9,7 +10,7 @@ import (
 
 const (
 	serviceName = "tgr"
-	userKey     = "github_username"
+	userKey     = "github_username" // legacy, no longer written
 	tokenKey    = "github_token"
 )
 
@@ -44,31 +45,24 @@ func NewAuthService() (*AuthService, error) {
 	return &AuthService{ring: ring}, nil
 }
 
-// GetCredentials retrieves the stored username and token
-func (s *AuthService) GetCredentials() (string, string, error) {
-	userItem, err := s.ring.Get(userKey)
-	if err != nil && err != keyring.ErrKeyNotFound {
-		return "", "", err
+// GetToken retrieves the token saved by tgr's login screen, or "" if none.
+func (s *AuthService) GetToken() (string, error) {
+	item, err := s.ring.Get(tokenKey)
+	if err == keyring.ErrKeyNotFound {
+		return "", nil
 	}
-
-	tokenItem, err := s.ring.Get(tokenKey)
-	if err != nil && err != keyring.ErrKeyNotFound {
-		return "", "", err
+	if err != nil {
+		return "", err
 	}
-
-	return string(userItem.Data), string(tokenItem.Data), nil
+	return string(item.Data), nil
 }
 
-// SaveCredentials stores the username and token
-func (s *AuthService) SaveCredentials(username, token string) error {
-	err := s.ring.Set(keyring.Item{
-		Key:  userKey,
-		Data: []byte(username),
-	})
-	if err != nil {
-		return err
+// SaveToken stores the token. Any username stored by older versions is
+// removed, since tgr now gets the login from the API.
+func (s *AuthService) SaveToken(token string) error {
+	if err := s.ring.Remove(userKey); err != nil && err != keyring.ErrKeyNotFound {
+		slog.Debug("Could not remove legacy username entry", "error", err)
 	}
-
 	return s.ring.Set(keyring.Item{
 		Key:  tokenKey,
 		Data: []byte(token),
