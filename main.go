@@ -15,7 +15,7 @@ import (
 
 func main() {
 	// Parse flags
-	loginFlag := flag.Bool("login", false, "Force login window to update credentials")
+	loginFlag := flag.Bool("login", false, "Ignore GH_TOKEN/GitHub CLI credentials and show the login window to enter a token")
 	flag.Parse()
 
 	// Load config
@@ -64,41 +64,30 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Check credentials
-	username, token, err := authService.GetCredentials()
+	// Find a token: env vars, tgr's store, then the GitHub CLI.
+	var resolved github.ResolvedToken
+	if !*loginFlag {
+		resolved = github.ResolveToken(authService)
+	}
 
-	// Determine if we need to show login
-	showLogin := *loginFlag || err != nil || username == "" || token == ""
-
-	if showLogin {
-		// Run Login Program
-		loginModel := tui.NewLoginModel(authService, username, token)
-		p := tea.NewProgram(loginModel)
+	if resolved.Source == github.SourceNone {
+		// Prefill with any stored token so --login can be used to edit it.
+		stored, _ := authService.GetToken()
+		p := tea.NewProgram(tui.NewLoginModel(authService, stored))
 		m, err := p.Run()
 		if err != nil {
 			slog.Error("Error running login", "error", err)
 			os.Exit(1)
 		}
-
-		// Check if login was successful
-		finalLoginModel, ok := m.(tui.LoginModel)
-		if !ok {
-			// Should not happen
-			os.Exit(1)
-		}
-
-		// If user quit without submitting
-		username, token = finalLoginModel.GetCredentials()
-		// We need to verify if they actually submitted successfully or just quit
-		// The LoginModel should probably expose a "Success" field or we check credentials again
-
-		// Re-fetch to be sure
-		username, token, err = authService.GetCredentials()
-		if err != nil || username == "" || token == "" {
-			slog.Debug("Login cancelled or failed")
+		loginModel, ok := m.(tui.LoginModel)
+		if !ok || !loginModel.Success() {
+			slog.Debug("Login cancelled")
 			os.Exit(0)
 		}
+		resolved = loginModel.Result()
+		resolved.Source = github.SourceStored
 	}
+	token := resolved.Token
 
 	// Create centralized GitHub service
 	ghService := github.NewGitHubService(token)
